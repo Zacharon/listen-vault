@@ -1,0 +1,16 @@
+node_modules/
+.next/
+data/
+.env
+.env.*
+!.env.example
+test-results/
+playwright-report/
+*.log
+*.tsbuildinfo
+evidence/*.png
+
+# Local operational material is never part of a source PR.
+evidence/
+artifacts/
+CLAUDE.md
