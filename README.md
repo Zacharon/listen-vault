@@ -1,18 +1,46 @@
 # ListenVault
 
-A personal music archive with import-based analytics, a searchable timeline and transparent source provenance. No paid tier, ads, AI dependency or behavioral tracking. Built for Windows and responsive iPhone browsers. The original exports remain the owner's recovery source.
+ListenVault keeps your Spotify listening history on your own machine. You import the Extended Streaming History export that Spotify emails you, then browse it in a local web app: a searchable timeline, rankings, charts, comparisons and recaps, each timeline row traceable to the file and record it came from. It has no paid tier, ads, AI dependency or behavioral tracking. It was built on Windows and its layout was checked at iPhone viewport size. Keep the original export files: they remain your recovery source.
 
-## Run on Windows
+![The ListenVault overview in the dark theme: listening time, play counts, a listening-over-time chart, a 24-hour listening clock and most-played tracks](docs/screenshots/overview.png)
 
-Requires **Node 24.16 or newer** (bundled SQLite), npm and ~1 GiB free disk space before adding history. PowerShell:
+<details>
+<summary>More screenshots: phone width, recap image</summary>
+
+![The overview at phone width in the light theme](docs/screenshots/overview-phone.png)
+![A downloadable recap image with total minutes and top tracks](docs/screenshots/recap.png)
+
+</details>
+
+The screenshots show 2,500 synthetic listening events from the browser test (`scripts/fixture.ts`): "Synthetic track 1" and so on, not anyone's real history.
+
+## Run it
+
+Requires **Node 24.16 or newer** (it uses Node's built-in SQLite), npm and about 1 GiB of free disk space before adding history.
+
+macOS or Linux:
+
+```sh
+git clone https://github.com/Zacharon/listen-vault.git
+cd listen-vault
+npm ci
+cp .env.example .env
+npm run build
+npm start
+```
+
+Windows PowerShell:
 
 ```powershell
-Set-Location C:\path\to\ListenVault
+git clone https://github.com/Zacharon/listen-vault.git
+Set-Location listen-vault
 npm ci
 Copy-Item .env.example .env
 npm run build
 npm start
 ```
+
+The npm scripts use no shell-specific commands, so they are the same on every system. The app has been run on Windows only; macOS and Linux are untested.
 
 Open **http://127.0.0.1:3000** and select **Open local vault**. This passwordless option is restricted to loopback. Set LOCAL_PASSPHRASE in .env to require a private passphrase locally too. Do not use localhost; the app validates the exact configured host. `npm run dev` runs Next development mode; production mode uses less memory. All writes stay in this project’s data folder. No deployment is configured; it runs on your own machine.
 
@@ -49,16 +77,46 @@ On the desktop, 127.0.0.1 points to that desktop. On iPhone it points to the pho
 
 The layout was checked at iPhone-sized viewport; physical iPhone, network hosting and HTTPS OAuth are not yet verified. The web manifest supports adding the site to Home Screen. No service worker caches private history; the local server must be available for data browsing. Spotify itself can be offline during import analytics.
 
-## Backup / restore / deletion
+## Backup, restore and deletion
 
-`npm run backup` takes a consistent SQLite snapshot in `data/backups/<timestamp>/`, with a SHA-256 manifest and generated encryption key when present. Run after imports finish. Backups contain private listening data; protect the whole directory. If TOKEN_ENCRYPTION_KEY is supplied externally, retain it separately. Private .env/passphrase configuration is deliberately not copied. This is a full backup including settings, provenance, receipts and identity tokens; normal exports are not full backups.
+**Back up**
 
-Stop the server, then (restore automatically makes and verifies a pre-restore backup):
+1. Wait until imports have finished.
+2. Run `npm run backup`. It writes a consistent SQLite snapshot to `data/backups/<timestamp>/`, with a SHA-256 manifest and the generated encryption key if there is one.
+3. Keep that folder somewhere safe. It holds your private listening data, settings, provenance, receipts and identity tokens. Your `.env` and passphrase are not copied, and if you set `TOKEN_ENCRYPTION_KEY` yourself, keep that key separately.
 
-```powershell
-npm run restore -- "data/backups/YOUR_BACKUP" --app-stopped-and-restore
-npm start
+The CSV and JSON exports in the app are for exploring data elsewhere. They are not backups and cannot be re-imported as Spotify files.
+
+**Restore**
+
+1. Stop the server.
+2. Run the restore. It first makes and verifies a backup of the current vault.
+
+   ```sh
+   npm run restore -- "data/backups/YOUR_BACKUP" --app-stopped-and-restore
+   ```
+
+3. Run `npm start`.
+
+Restore refuses rather than guesses: a damaged backup, a missing or changed encryption key, or a running server all stop it with a message. Do not delete files to force it through; make a complete backup with `npm run backup` and fix the cause the message names.
+
+**If a restore was interrupted**
+
+The server will not start until you finish or undo it. With the same `DATA_DIR` and key settings, run one of:
+
+```sh
+npm run restore -- --resume --app-stopped-and-restore            # finish installing the backup
+npm run restore -- --recover-original --app-stopped-and-restore  # put the original database and key back
 ```
+
+If the backup was not fully staged when it stopped, only `--recover-original` is allowed.
+
+**Deleting history**
+
+Deletion requires an owner browser session, the current settings revision and exact typed confirmation. It removes imported events/provenance, keeps settings/account identity, and has no Undo. Backups and downloads remain until you remove them separately. SQLite deletion is logical; OS/disk secure erasure is not claimed.
+
+<details>
+<summary>How restore protects your data (details)</summary>
 
 Restore verifies the standalone source snapshot (SHA-256 and SQLite integrity) and rejects source `-wal`, `-shm` or `-journal` sidecars. Do not remove these to force a restore: recreate a complete backup through `npm run backup`. The stopped destination is checkpointed through SQLite before its originals are preserved. A verified pre-restore backup is retained automatically.
 
@@ -68,16 +126,9 @@ Version-2 recovery receipts bind **original** and **replacement** key modes/fing
 
 A separate SQLite lifecycle lock refuses restore while a server is active or idle and excludes simultaneous startup/restore/recovery. OS locks release on process death; no PID or stale heartbeat is trusted. Missing or corrupt lifecycle state refuses restore: start this version normally and stop it before retrying. Never delete lifecycle files to bypass refusal. Servers from older versions must be stopped before upgrading; they do not hold this lock. The lifecycle file stays with the destination and is never restored from a backup.
 
-After interruption, startup refuses unfinished replacement before opening the application DB. With the same `DATA_DIR` and external-key configuration, the owner can use the existing command:
-
-```powershell
-npm run restore -- --resume --app-stopped-and-restore
-# Or restore the preserved original DB/key pair:
-npm run restore -- --recover-original --app-stopped-and-restore
-```
-
 Incomplete staging allows only `--recover-original`, after verifying the unchanged destination. Later phases can finish the recorded pair or install the preserved originals. Both commands hold the lifecycle lock, reject unexpected destination bytes/sidecars and validate staged hashes. They never re-read the source backup. On first server start after completion, the exact pair is verified before the receipt records admission; recovery cannot overwrite subsequent application edits. Missing/corrupt receipts or damaged required stages refuse both startup and recovery: retain the entire operation directory and pre-restore backup, run the indicated owner recovery command to obtain the precise diagnostic, and resolve the damaged evidence before retrying. No delete-receipt or force option exists. File/receipt flushes and process-death tests do not certify hardware power-loss durability or network filesystems.
- Deletion requires an owner browser session, the current settings revision and exact typed confirmation. It removes imported events/provenance, keeps settings/account identity, and has no Undo. Backups and downloads remain until you remove them separately. SQLite deletion is logical; OS/disk secure erasure is not claimed.
+
+</details>
 
 ## Agent capability
 
@@ -87,7 +138,7 @@ See [API contract](docs/CAPABILITIES.md), [completion and evidence](docs/VERIFIC
 
 ## Checks and architecture
 
-```powershell
+```sh
 npm run typecheck
 npm test
 npx playwright install chromium
@@ -95,7 +146,7 @@ npm run build
 npm run test:browser
 ```
 
-Synthetic fixtures and tests never need personal exports or Spotify credentials. `npm run fixture -- 5000` creates a clearly named synthetic file in data/fixtures; import it only in a disposable vault. Browser tests use a separate randomly named data directory and port 3017. 200,000-event tests run in disposable OS temp directories. Recorded test evidence stays in the private development repository; this public copy holds the source, tests and docs, none of which contain private data.
+Synthetic fixtures and tests never need personal exports or Spotify credentials. `npm run fixture -- 5000` creates a clearly named synthetic file in data/fixtures; import it only in a disposable vault. Browser tests use a separate randomly named data directory and port 3017. 200,000-event tests run in disposable OS temp directories. ListenVault is developed in a private repository; this is the public copy. It holds the source, tests and docs, none of which contain private data. Recorded test evidence stayed in the private repository.
 
 Next 16/React 19/TypeScript, local fonts, Recharts, Zod, Luxon, Express streaming multipart uploads, lazy ZIP reads and native Node SQLite. Explicit indexed SQL rather than ORM-generated ingestion makes provenance and all-or-nothing imports auditable and avoids a native dependency compilation step. A child process isolates imports from request processing; WAL readers see committed history only. Upload limit 512 MiB, JSON limit 512 MiB, total ZIP expansion 2 GiB, max 300 ZIP entries, expansion ratio 200, bounded per-record parsing. Limits protect resources rather than limiting statistical exploration; increase them deliberately for unusually large valid archives.
 
