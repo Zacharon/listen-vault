@@ -1,5 +1,5 @@
 import { describe,it,expect,beforeEach,afterEach,vi } from 'vitest';
-import { mkdtemp,rm,writeFile } from 'node:fs/promises';
+import { mkdtemp,rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,7 +7,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import { openDb,owner,getSettings,one,type Db } from '../server/db';
 import { createApi } from '../server/api';
-import { finishOAuth,beginOAuth,encrypt,decrypt,random,refreshIdentity } from '../server/auth';
+import { finishOAuth,encrypt,decrypt,random,refreshIdentity } from '../server/auth';
 import { hash } from '../server/normalize';
 import { randomUUID } from 'node:crypto';
 import { Jobs } from '../server/jobs';

@@ -21,8 +21,7 @@ for(const mode of ['generated-to-external','external-to-generated'])it(`refuses 
  expect(()=>cli(data,replacement,['--recover-original'])).toThrow();config(data,original);assertRestoreReady(data);expect(decrypt(token)).toEqual({refresh_token:'synthetic-only',revision:7});
  }finally{delete process.env.TOKEN_ENCRYPTION_KEY;rmSync(base,{recursive:true,force:true});}
 });
-import {beginRestore,recoverRestore,openSnapshot} from '../server/restore-recovery';
-import {hash} from '../server/normalize';
+import {beginRestore,openSnapshot} from '../server/restore-recovery';
 import {DatabaseSync} from 'node:sqlite';
 import {readdirSync} from 'node:fs';
 const wrong=Buffer.alloc(32,5).toString('base64');

@@ -3,7 +3,6 @@ import { assertRestoreReady } from '../server/restore-recovery';
 import { openDb } from '../server/db';
 import { mkdir,copyFile,writeFile,readFile,open } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { hash } from '../server/normalize';
 export async function createBackup(data:string) {

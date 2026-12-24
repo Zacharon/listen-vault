@@ -4,7 +4,6 @@ import { acquireLifecycle } from '../server/lifecycle';
 import { it,expect } from 'vitest';
 import { mkdtemp,rm,readdir,readFile,writeFile,mkdir } from 'node:fs/promises';
 import { join,resolve } from 'node:path';
-import { tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { openDb,owner,getSettings,one } from '../server/db';
