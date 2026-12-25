@@ -44,7 +44,7 @@
     "@types/yauzl": "^2.10.3",
     "@types/yazl": "^3.3.0",
     "oxlint": "1.97.0",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vitest": "5.0.3",
     "yazl": "^3.3.1"
   }
