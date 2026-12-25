@@ -2,7 +2,7 @@ import { it,expect } from 'vitest';
 import { mkdirSync,mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync,readdirSync } from 'node:fs';
 import { resolve,join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { openDb,owner,getSettings,one } from '../server/db';
+import { openDb,owner,getSettings } from '../server/db';
 import { acquireLifecycle } from '../server/lifecycle';
 import { assertRestoreReady,beginRestore,boundaries,recoverRestore } from '../server/restore-recovery';
 import { hash } from '../server/normalize';
