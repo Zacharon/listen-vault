@@ -43,11 +43,14 @@ export async function importSources(db:Db,user:string,importId:string,files:Sour
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare("UPDATE imports SET status='running' WHERE id=? AND user_id=?").run(importId,user);
-    db.exec('CREATE TEMP TABLE IF NOT EXISTS occurrence_counts (fingerprint TEXT PRIMARY KEY,n INTEGER NOT NULL);');
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS occurrence_counts (play TEXT PRIMARY KEY,n INTEGER NOT NULL);');
     const artistStmt=db.prepare('INSERT OR IGNORE INTO artists VALUES (?,?)'),albumStmt=db.prepare('INSERT OR IGNORE INTO albums VALUES (?,?,?)'),trackStmt=db.prepare('INSERT OR IGNORE INTO tracks VALUES (?,?,?,?,?,?,?)'),rel=db.prepare('INSERT OR IGNORE INTO track_artists VALUES (?,?)');
-    const counter=db.prepare('INSERT INTO occurrence_counts VALUES (?,1) ON CONFLICT(fingerprint) DO UPDATE SET n=n+1 RETURNING n');
-    const add=db.prepare('INSERT OR IGNORE INTO listening_events(user_id,track_id,ts,ms,platform,country,reason_start,reason_end,skipped,shuffle,offline,private_session,offline_ts,precision,fingerprint,occurrence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-    const existing=db.prepare('SELECT id FROM listening_events WHERE user_id=? AND fingerprint=? AND occurrence=?');
+    const counter=db.prepare('INSERT INTO occurrence_counts VALUES (?,1) ON CONFLICT(play) DO UPDATE SET n=n+1 RETURNING n');
+    const add=db.prepare('INSERT INTO listening_events(user_id,track_id,ts,ms,platform,country,reason_start,reason_end,skipped,shuffle,offline,private_session,offline_ts,precision,fingerprint,occurrence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    // A play is its time, length and track. Album names and playback flags can change between exports.
+    // The nth copy in one file pairs with the nth stored copy, so real repeats keep their count.
+    const byTrack=db.prepare('SELECT id FROM listening_events WHERE user_id=? AND track_id=? AND ts=? AND ms=? AND precision=? ORDER BY id LIMIT 1 OFFSET ?');
+    const byName=db.prepare('SELECT e.id FROM listening_events e INDEXED BY events_user_time CROSS JOIN tracks t ON t.id=e.track_id WHERE e.user_id=? AND e.ts=? AND e.ms=? AND e.precision=? AND t.uri IS NULL AND t.kind=? AND t.title=? AND t.artist_id=? ORDER BY e.id LIMIT 1 OFFSET ?');
     const provenance=db.prepare('INSERT INTO event_sources VALUES (?,?,?)');
     async function consume(stream:Readable,name:string) {
       found++;p.file=name;db.exec('DELETE FROM occurrence_counts');
@@ -64,10 +67,10 @@ export async function importSources(db:Db,user:string,importId:string,files:Sour
           if(!n.uri) {p.unmatched++;warn('Some identities use exact names because Spotify URIs are unavailable.');}
           artistStmt.run(n.artistId,n.artist);if(n.albumId)albumStmt.run(n.albumId,n.album,n.artistId);
           trackStmt.run(n.trackId,n.title,n.artistId,n.albumId,n.uri,n.kind,n.uri?'uri':'name');rel.run(n.trackId,n.artistId);
-          const occurrence=Number((counter.get(n.fingerprint) as {n:number}).n);
-          const result=add.run(user,n.trackId,n.ts,n.ms,n.platform,n.country,n.reason_start,n.reason_end,n.skipped,n.shuffle,n.offline,n.private_session,n.offline_ts,n.precision,n.fingerprint,occurrence);
-          const eventId=result.changes?Number(result.lastInsertRowid):Number((existing.get(user,n.fingerprint,occurrence) as {id:number}).id);
-          if(result.changes)p.accepted++;else p.duplicates++;
+          const play=JSON.stringify([n.ts,n.ms,n.precision,n.uri??[n.kind,n.title,n.artistId]]),occurrence=Number((counter.get(play) as {n:number}).n);
+          const stored=(n.uri?byTrack.get(user,n.trackId,n.ts,n.ms,n.precision,occurrence-1):byName.get(user,n.ts,n.ms,n.precision,n.kind,n.title,n.artistId,occurrence-1)) as {id:number}|undefined;
+          const eventId=stored?Number(stored.id):Number(add.run(user,n.trackId,n.ts,n.ms,n.platform,n.country,n.reason_start,n.reason_end,n.skipped,n.shuffle,n.offline,n.private_session,n.offline_ts,n.precision,n.fingerprint,occurrence).lastInsertRowid);
+          if(stored)p.duplicates++;else p.accepted++;
           provenance.run(eventId,fileId,row);
           p.first_ts=p.first_ts===null?n.ts:Math.min(p.first_ts,n.ts);p.last_ts=p.last_ts===null?n.ts:Math.max(p.last_ts,n.ts);
           if(row%2000===0) {peakRss=Math.max(peakRss,process.memoryUsage().rss);onProgress({...p});}

@@ -20,7 +20,8 @@ const duration=(v:unknown)=>{const n=Number(v||0)/1000;return n>=3600?(n/3600).t
 function query(f:Partial<Filter>&Record<string,unknown>){const p=new URLSearchParams();for(const [k,v] of Object.entries(f))if(v!==''&&v!==null&&v!==undefined)p.set(k,String(v));return p.toString();}
 async function read<T>(url:string):Promise<T> {const r=await fetch(url);const body=await r.json();if(!r.ok)throw new Error(body.error||'Unable to load this view');return body;}
 const localDate=(v:unknown,zone='America/New_York',short=false)=>v===null||v===undefined?'—':new Intl.DateTimeFormat('en-US',{timeZone:zone,dateStyle:short?'medium':'medium',...(!short?{timeStyle:'short'}:{})}).format(new Date(Number(v)));
-function useData<T>(url:string|null){const [data,setData]=useState<T|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);useEffect(()=>{let alive=true;if(!url)return;setLoading(true);setError('');read<T>(url).then(v=>{if(alive)setData(v);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[url]);return {data,error,loading};}
+// `current` is true only when `data` was loaded for this exact url, not left over from an earlier one.
+function useData<T>(url:string|null){const [loaded,setLoaded]=useState<{url:string;data:T}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);useEffect(()=>{let alive=true;if(!url)return;setLoading(true);setError('');read<T>(url).then(v=>{if(alive)setLoaded({url,data:v});}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[url]);return {data:loaded?loaded.data:null,current:!!loaded&&loaded.url===url,error,loading};}
 
 export default function ListenVault(){
   const path=usePathname(),router=useRouter(),section=path.split('/')[1]||'',id=path.split('/')[2];
@@ -66,10 +67,11 @@ function Empty(){return <div className="empty-state"><div className="empty-recor
 function DataPages({section,id,filter,revision,settings,setFilter}:{section:string;id?:string;filter:Filter;revision:number;settings:SavedSettings|null;setFilter:(f:Filter)=>void}){
   const detail=section==='tracks'?'track':section==='artists'?'artist':section==='albums'?'album':null;
   const actual={...filter,...(id&&detail?{[detail]:decodeURIComponent(id)}:{})},qs=query(actual),valid=filter.period!=='custom'||(filter.start&&filter.end);
-  const {data,error,loading}=useData<Analytics>(valid?'/api/analytics?'+qs+'&v='+revision:null);
+  const {data,error,loading,current}=useData<Analytics>(valid?'/api/analytics?'+qs+'&v='+revision:null);
   if(!valid)return <div className="inline-empty">Choose a start and end date to explore that period.</div>;
   if(error)return <div className="error" role="alert">{error}</div>;
-  if(loading||!data)return <Loading/>;
+  // Totals and the download links beside them must describe the same filter, so numbers for an earlier filter are never shown while a new one loads.
+  if(loading||!data||!current)return <Loading/>;
   if(['tracks','artists','albums'].includes(section))return <RankingPage entity={section as 'tracks'|'artists'|'albums'} id={id} data={data} qs={qs}/>;
   if(['history','search'].includes(section))return <HistoryPage qs={qs} data={data} search={section==='search'}/>;
   if(section==='charts')return <Charts data={data} qs={qs} filter={filter} setFilter={setFilter}/>;

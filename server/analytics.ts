@@ -71,7 +71,15 @@ export function analytics(db:Db,user:string,input:unknown) {
   const span=first===null?0:Math.max(1,Math.round(DateTime.fromMillis((f.bounds.end??last!) - (f.bounds.end===null?0:1),{zone:f.zone}).startOf('day').diff(DateTime.fromMillis(f.bounds.start??first,{zone:f.zone}).startOf('day'),'days').days)+1);
   const daily=[...dates.values()],monthly=[...months.values()],weeklyMap=new Map<string,Bin>();
   for(const d of daily){const key=DateTime.fromISO(d.date,{zone:f.zone}).startOf('week').toISODate()!,bin=weeklyMap.get(key)||{date:key,ms:0,plays:0,events:0};bin.ms+=d.ms;bin.plays+=d.plays;bin.events+=d.events;weeklyMap.set(key,bin);}const weekly=[...weeklyMap.values()];
-  const yearlyWinners:({year:string}&Record<string,unknown>)[]=[...years].sort().map(year=>({year,...rankings(db,user,{...f.q,period:year,page:1,size:1},'tracks').list[0]}));
+  const yearlyWinners:({year:string}&Record<string,unknown>)[]=[...years].sort().map(year=>{
+    const yearBounds=periodBounds(year,f.zone);
+    const start=Math.max(yearBounds.start!,f.bounds.start??-Infinity);
+    const end=Math.min(yearBounds.end!,f.bounds.end??Infinity);
+    return {year,...rankings(db,user,{
+      ...f.q,period:'custom',start:DateTime.fromMillis(start,{zone:f.zone}).toISODate()!,
+      end:DateTime.fromMillis(end-1,{zone:f.zone}).toISODate()!,page:1,size:1,
+    },'tracks').list[0]};
+  });
   return {metrics:{events,plays,ms,seconds:ms/1000,minutes:ms/60000,hours:ms/3600000,days:ms/86400000,tracks:tracks.size,artists:artists.size,albums:albums.size,first,last,dailyAverageMs:span?ms/span:0,weeklyAverageMs:span?ms/span*7:0,spanDays:span,activeDays:active.size,longestStreak,skips,skipKnown,skipRate:skipKnown?skips/skipKnown:null,repeatRate:events?(events-newEvents)/events:0,newEvents,podcasts,legacy},daily,weekly,monthly,hours,weekdays,hourlyHeatmap,devices:[...devices.values()].sort((a,b)=>b.ms-a.ms),sessions:sessions.map(s=>({...s,artist:one<{name:string}>(db,'SELECT name FROM artists WHERE id=?',s.artist_id)?.name})),yearlyWinners,years:[...years].sort(),timezone:f.zone,threshold:f.threshold,period:f.bounds,coverage:{status:events?'observed':'empty',message:'These are observed imported records. First/last dates and inactive dates do not prove completeness.',identity:'URI when supplied; exact names otherwise. Artist and album names cannot establish canonical Spotify identity.',clock:'All duration is attributed to the local end time of each event; clocks do not split plays across hours.',sessions:'Estimated starts from recorded duration; sessions split at gaps greater than 30 minutes. Offline overlaps can distort session spans.',albumCompletion:'Unavailable: an export does not establish the complete album track list or track duration.',listenerRanking:'Unavailable: personal exports contain no population denominator.'}};
 }
 export function insights(db:Db,user:string,input:unknown) {

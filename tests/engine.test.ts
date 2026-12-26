@@ -27,10 +27,44 @@ describe('normalization and streaming framing',()=>{
   it('rejects invalid durations and timezone-free extended timestamps',()=>{expect(normalize({...fixtureRecord(1),ms_played:-1})).toBeNull();expect(normalize({...fixtureRecord(1),ts:'2026-01-01T00:00:00'})).toBeNull();});
 });
 describe('durable source analytics',()=>{
+  it('selects yearly winners only from the selected date window',async()=>{
+    const inside={...fixtureRecord(1),ts:'2024-07-03T17:00:00Z',ms_played:60000};
+    const outside={...fixtureRecord(2),ts:'2024-01-03T17:00:00Z',ms_played:120000};
+    await ingest([inside,outside,outside]);
+    const partial=analytics(db,'owner',{period:'custom',start:'2024-07-01',end:'2024-07-31'});
+    expect(partial.yearlyWinners).toMatchObject([{year:'2024',name:inside.master_metadata_track_name,plays:1}]);
+    expect(analytics(db,'owner',{period:'2024'}).yearlyWinners).toMatchObject([{year:'2024',name:outside.master_metadata_track_name,plays:2}]);
+  });
   it('counts one first observed event even when identical legitimate repeats share its timestamp',async()=>{const event=fixtureRecord(1);await ingest([event,event,event]);const d=analytics(db,'owner',{});expect(d.metrics.newEvents).toBe(1);expect(d.metrics.repeatRate).toBeCloseTo(2/3);expect(d.weekly.reduce((n,b)=>n+b.ms,0)).toBe(d.metrics.ms);expect(d.hourlyHeatmap.reduce((n,b)=>n+b.events,0)).toBe(3);});
   it('calculates artist ranking changes in the configured local year',async()=>{await ingest([{...fixtureRecord(1),ts:'2021-01-01T02:00:00Z'},{...fixtureRecord(2),ts:'2021-01-01T02:01:00Z'}]);const data=insights(db,'owner',{rankEntity:'artists'});expect(data.rankingHistory).toHaveLength(2);expect(data.rankingHistory[0].year).toBe('2020');expect(data.rankingHistory[0].title).toContain('Synthetic artist');});
   it('keeps newer state and rolls back settings when the receipt cannot commit; state survives reopen',async()=>{const old=getSettings(db,'owner');db.exec("CREATE TRIGGER receipt_failure BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;");expect(()=>updateSettings(db,'owner',randomUUID(),{revision:0,value:{...old.value,threshold:0}})).toThrow('receipt failure');expect(getSettings(db,'owner').revision).toBe(0);expect(rows(db,'SELECT * FROM request_keys')).toHaveLength(0);db.exec('DROP TRIGGER receipt_failure');await ingest([fixtureRecord(1)]);db.close();db=openDb(join(dir,'test.sqlite'));expect(analytics(db,'owner',{}).metrics.events).toBe(1);expect(rows(db,'SELECT * FROM receipts')).toHaveLength(1);});
   it('is idempotent while retaining close and identical legitimate repeat occurrences',async()=>{const a=fixtureRecord(1),b={...a,ts:new Date(Date.parse(a.ts)+1000).toISOString()},first=await ingest([a,a,b]);expect(first.accepted).toBe(3);const second=await ingest([a,a,b]);expect(second.duplicates).toBe(3);expect(analytics(db,'owner',{}).metrics.events).toBe(3);expect(provenance(db,'owner',Number(one(db,'SELECT id FROM listening_events')!.id))).toHaveLength(2);});
+  it('matches a play by time, track and length when a later export changes its other fields',async()=>{
+    const a=fixtureRecord(1),named={...fixtureRecord(2),spotify_track_uri:null};
+    expect((await ingest([a,named])).accepted).toBe(2);
+    const later=[{...a,master_metadata_album_album_name:'Renamed album',master_metadata_track_name:'Renamed track',skipped:!a.skipped,platform:'Android'},{...named,master_metadata_album_album_name:'Renamed album',skipped:null}];
+    expect(await ingest(later)).toMatchObject({accepted:0,duplicates:2});
+    expect(analytics(db,'owner',{}).metrics.events).toBe(2);
+    expect(provenance(db,'owner',Number(one(db,'SELECT id FROM listening_events')!.id))).toHaveLength(2);
+  });
+  it('keeps repeats within one file even when their other fields differ, and re-imports them cleanly',async()=>{
+    const a=fixtureRecord(1),b={...a,platform:'Android'};
+    expect((await ingest([a,b,a])).accepted).toBe(3);
+    expect(await ingest([b,a])).toMatchObject({accepted:0,duplicates:2});
+    expect(await ingest([b,b,b,b])).toMatchObject({accepted:1,duplicates:3});
+    expect(await ingest([a,a,b,b])).toMatchObject({accepted:0,duplicates:4});
+    expect(analytics(db,'owner',{}).metrics.events).toBe(4);
+  });
+  it('still counts plays that differ in time, track, length, owner or source precision',async()=>{
+    const a={...fixtureRecord(1),ts:'2024-01-01T00:00:00Z'};
+    await ingest([a]);
+    expect((await ingest([{...a,ts:'2024-01-01T00:00:01Z'}])).accepted).toBe(1);
+    expect((await ingest([{...a,ms_played:a.ms_played+1}])).accepted).toBe(1);
+    expect((await ingest([{...a,spotify_track_uri:fixtureRecord(2).spotify_track_uri}])).accepted).toBe(1);
+    expect((await ingest([{endTime:'2024-01-01 00:00',trackName:a.master_metadata_track_name,artistName:a.master_metadata_album_artist_name,msPlayed:a.ms_played}])).accepted).toBe(1);
+    db.prepare('INSERT INTO users VALUES (?,?,?)').run('other','Other','now');
+    expect((await ingest([a],'endsong_test.json','other')).accepted).toBe(1);
+  });
   it('handles overlapping files and reports exact source-backed totals',async()=>{const records=Array.from({length:3000},(_,i)=>fixtureRecord(i));await ingest(records);await ingest(records.slice(2000));const d=analytics(db,'owner',{});expect(d.metrics.ms).toBe(records.reduce((n,r)=>n+r.ms_played,0));expect(d.metrics.events).toBe(3000);expect(rankings(db,'owner',{size:100}).total).toBe(120);expect(rankings(db,'owner',{page:2,size:100}).list).toHaveLength(20);expect(rankings(db,'owner',{},'artists').total).toBe(12);expect(d.metrics.skipKnown).toBe(3000);});
   it('separates similar names, missing-URI fallbacks, legacy, podcasts and invalid rows',async()=>{await ingest([fixtureRecord(1),{...fixtureRecord(2),master_metadata_album_artist_name:'Synthetic artist 1 ',spotify_track_uri:null},{...fixtureRecord(3),master_metadata_album_artist_name:'Synthetic Artist 1'}, {endTime:'2023-01-01 00:00',trackName:'Old song',artistName:'Old artist',msPlayed:123456},{ts:'2023-01-01T00:00:00Z',ms_played:60000,episode_name:'Episode',episode_show_name:'Show',spotify_episode_uri:'spotify:episode:'+'a'.repeat(22)},{}]);const d=analytics(db,'owner',{});expect(d.metrics.events).toBe(5);expect(d.metrics.podcasts).toBe(1);expect(d.metrics.legacy).toBe(1);expect(d.metrics.artists).toBe(4);expect(history(db,'owner',{q:'Old song'}).total).toBe(1);});
   it('handles DST calendar boundaries, both repeated autumn hours and eligibility rules',async()=>{const spring=periodBounds('custom','America/New_York','2024-03-10','2024-03-10');expect(spring.end!-spring.start!).toBe(23*3600000);const fall=periodBounds('custom','America/New_York','2024-11-03','2024-11-03');expect(fall.end!-fall.start!).toBe(25*3600000);await ingest([{...fixtureRecord(1),ts:'2024-11-03T05:30:00Z'},{...fixtureRecord(1),ts:'2024-11-03T06:30:00Z'},{...fixtureRecord(0),ts:'2024-11-04T05:00:00Z'}]);const d=analytics(db,'owner',{period:'custom',start:'2024-11-03',end:'2024-11-03'});expect(d.metrics.events).toBe(2);expect(d.hours[1].events).toBe(2);expect(d.metrics.plays).toBe(2);expect(analytics(db,'owner',{threshold:0}).metrics.plays).toBe(3);expect(periodBounds('today','America/New_York',undefined,undefined,DateTime.fromISO('2024-11-03T12:00:00Z')).start).toBe(fall.start);});
