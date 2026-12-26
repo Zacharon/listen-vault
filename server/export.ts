@@ -1,15 +1,31 @@
 import type { Response } from 'express';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { type Db } from './db';
 import { filters,joins,analytics,rankings } from './analytics';
-import { once } from 'node:events';
 const csv=(value:unknown)=>{let s=value===null||value===undefined?'':String(value);if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};
 export async function exportData(db:Db,user:string,input:unknown,res:Response,format='csv') {
-  const f=filters(db,user,input);const columns=['id','ts','title','artist','album','uri','kind','ms','platform','country','skipped','shuffle','offline','private_session','reason_start','reason_end','precision'];
-  res.setHeader('Content-Type',format==='json'?'application/json':'text/csv; charset=utf-8');res.setHeader('Content-Disposition',`attachment; filename="listenvault-history.${format==='json'?'json':'csv'}"`);
+  const f=filters(db,user,input);
+  const columns=['id','ts','title','artist','album','uri','kind','ms','platform','country','skipped','shuffle','offline','private_session','reason_start','reason_end','precision'];
+  const json=format==='json';
+  res.setHeader('Content-Type',json?'application/json':'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition',`attachment; filename="listenvault-history.${json?'json':'csv'}"`);
   const query=db.prepare(`SELECT e.id,e.ts,t.title,a.name artist,al.title album,t.uri,t.kind,e.ms,e.platform,e.country,e.skipped,e.shuffle,e.offline,e.private_session,e.reason_start,e.reason_end,e.precision ${joins} WHERE ${f.where} ORDER BY e.ts,e.id`);
-  res.write(format==='json'?'[':columns.join(',')+'\r\n');let first=true;
-  for(const row of query.iterate(...f.params)){if(res.destroyed)break;const normalized={...row,ts:new Date(Number(row.ts)).toISOString()};const line=format==='json'?(first?'':',')+JSON.stringify(normalized):columns.map(k=>csv(normalized[k as keyof typeof normalized])).join(',')+'\r\n';if(!res.write(line))await once(res,'drain');first=false;}
-  if(!res.destroyed)res.end(format==='json'?']':'');
+  function* chunks() {
+    yield json?'[':columns.join(',')+'\r\n';
+    let first=true;
+    for(const row of query.iterate(...f.params)) {
+      const normalized={...row,ts:new Date(Number(row.ts)).toISOString()};
+      yield json?(first?'':',')+JSON.stringify(normalized):columns.map(k=>csv(normalized[k as keyof typeof normalized])).join(',')+'\r\n';
+      first=false;
+    }
+    if(json)yield ']';
+  }
+  try {
+    await pipeline(Readable.from(chunks(),{objectMode:false}),res);
+  } catch(error) {
+    if((error as NodeJS.ErrnoException).code!=='ERR_STREAM_PREMATURE_CLOSE'||!res.destroyed)throw error;
+  }
 }
 const escape=(v:unknown)=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').slice(0,200);
 export function recapSvg(db:Db,user:string,input:unknown) {
