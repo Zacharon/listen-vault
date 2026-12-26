@@ -14,6 +14,13 @@ ListenVault keeps your Spotify listening history on your own machine. You import
 
 The screenshots show 2,500 synthetic listening events from the browser test (`scripts/fixture.ts`): "Synthetic track 1" and so on, not anyone's real history.
 
+## Tested limits
+
+- **A long history.** The tests import 200,000 plays, work out every figure and import the same file again. GitHub's Linux machine did all of that in 27 seconds. On a desktop with an Intel i7-4770K from 2013 that was doing other work too, the import alone took 36 to 103 seconds, with less than 170 MB of memory. Importing the same file again adds nothing. The slow part is the overview: working out every figure for all 200,000 took 7 to 18 seconds on that desktop.
+- **A restore that gets killed.** The tests stop a restore at 27 different points. Your data ends up as the complete old copy or the complete new one, never a mix of the two.
+
+Repeat the first with `npx vitest run tests/engine.test.ts -t "200,000"`, which writes its figures to `evidence/large-history.json`. The second is in `tests/restore-phase2.test.ts` and runs on GitHub for every pull request.
+
 ## Run it
 
 Requires **Node 24.16 or newer** (it uses Node's built-in SQLite), npm and about 1 GiB of free disk space before adding history.
@@ -40,7 +47,7 @@ npm run build
 npm start
 ```
 
-The npm scripts use no shell-specific commands, so they are the same on every system. The app has been run on Windows only; macOS and Linux are untested.
+The npm scripts use no shell-specific commands, so they are the same on every system. The app was built and used on Windows. For every pull request, GitHub installs it on Linux, runs the tests, builds it and opens it in a browser. macOS is untested.
 
 Open **http://127.0.0.1:3000** and select **Open local vault**. This passwordless option is restricted to loopback. Set LOCAL_PASSPHRASE in .env to require a private passphrase locally too. Do not use localhost; the app validates the exact configured host. `npm run dev` runs Next development mode; production mode uses less memory. All writes stay in this project’s data folder. No deployment is configured; it runs on your own machine.
 
