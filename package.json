@@ -38,7 +38,7 @@
     "@types/express": "^5.0.6",
     "@types/formidable": "^3.4.6",
     "@types/luxon": "^3.7.1",
-    "@types/node": "^24.10.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
     "@types/yauzl": "^3.4.0",
